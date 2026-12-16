@@ -170,6 +170,8 @@
 6. **Request Body 상한**: `createMcpHandler`의 `maxRequestBodySize`를 `Math.max(4_194_304, config.limits.maxWriteBytes + 1_048_576)`로 설정(초과 시 `413`).
 7. **MCP 실행**: `createMcpHandler`가 `createServerFactory(config, audit, runner)`에 `ctx` (`{ era, authInfo, requestInfo }`)를 넘겨 요청별 `McpServer`를 만들고 기존 tool을 실행한다.
 
+**Amendment (2026-12-17):** Cloudflare Access Managed OAuth를 지원하기 위해 JWT를 읽을 헤더를 고르는 `MCP_OAUTH_TOKEN_SOURCE`를 추가한다. 기본값 `authorization`은 위 동작과 같다. Managed OAuth는 client에 opaque token을 주고 origin에는 서명한 JWT를 `Cf-Access-Jwt-Assertion`으로 보내므로, `cloudflare-access`에서는 이 헤더만 읽고 `Authorization`은 무시한다. 두 헤더를 함께 시도하지 않는다. 헤더 이름을 자유롭게 받는 설정은 신뢰할 수 없는 헤더를 고를 수 있어 두지 않는다. 서명, `iss`, `aud`, `exp`, `sub` 검증과 오류 응답은 두 방식이 같다. `cloudflare-access`에서는 `MCP_OAUTH_AUDIENCE`(Access 앱의 AUD tag)가 필수이고, assertion에 scope가 없으므로 `MCP_OAUTH_REQUIRED_SCOPES`를 거부한다. 세부 결정은 implementation notes M89.
+
 ### 4.5 Audit & 에러 비노출
 
 - `createServerFactory` 시그니처를 `(ctx?: McpRequestContext) => McpServer`로 확장한다(기존 zero-arg 호출과 호환).

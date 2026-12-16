@@ -176,6 +176,7 @@ describe('createJwtAuthenticator', () => {
       allowedSubjects: ['auth0|owner-1'],
       requiredScopes: [],
       algorithms: [...ALLOWED_OAUTH_ALGORITHMS],
+      tokenSource: 'authorization',
       ...overrides,
     };
     return createJwtAuthenticator({ oauth, publicUrl, jwksUrl, cooldownDurationMs: 0, timeoutDurationMs: 1000 });
@@ -235,6 +236,43 @@ describe('createJwtAuthenticator', () => {
         'resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp"',
       );
     }
+  });
+
+  describe('token source', () => {
+    const audTag = 'access-app-aud-tag';
+    const accessClaims = () => ({ iss: `${idp.baseUrl}/`, aud: [audTag], sub: 'access-user-1', type: 'app' });
+    const accessAuth = () => makeAuth({ tokenSource: 'cloudflare-access', audience: audTag, allowedSubjects: ['access-user-1'] });
+    const request = (headers: Record<string, string>) => new Request(publicUrl, { method: 'POST', headers });
+
+    it('verifies Cf-Access-Jwt-Assertion and ignores the opaque Authorization token in cloudflare-access mode', async () => {
+      const token = await idp.sign(accessClaims());
+      const result = await accessAuth().authenticate(request({ 'cf-access-jwt-assertion': token, authorization: 'Bearer oauth:opaque' }));
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.subject).toBe('access-user-1');
+        expect(result.authInfo.clientId).toBe('access-user-1');
+      }
+    });
+
+    it('does not fall back to the other header in either mode', async () => {
+      const token = await idp.sign(accessClaims());
+      const viaBearer = await accessAuth().authenticate(request({ authorization: `Bearer ${token}` }));
+      expect(viaBearer).toMatchObject({ ok: false, status: 401, reason: 'missing_token' });
+
+      const bearerMode = makeAuth({ audience: audTag, allowedSubjects: ['access-user-1'] });
+      const viaAccess = await bearerMode.authenticate(request({ 'cf-access-jwt-assertion': token }));
+      expect(viaAccess).toMatchObject({ ok: false, status: 401, reason: 'missing_token' });
+    });
+
+    it('still enforces signature, audience, and subject on the Access assertion', async () => {
+      const send = async (token: string) => accessAuth().authenticate(request({ 'cf-access-jwt-assertion': token }));
+      const { privateKey } = await generateKeyPair('RS256');
+      expect(await send(await idp.sign(accessClaims(), { key: privateKey }))).toMatchObject({ status: 401, reason: 'invalid_token' });
+      expect(await send(await idp.sign({ ...accessClaims(), aud: ['other-app'] }))).toMatchObject({ status: 401, reason: 'invalid_token' });
+      // Access service tokens carry an empty sub.
+      expect(await send(await idp.sign({ ...accessClaims(), sub: '' }))).toMatchObject({ status: 401, reason: 'invalid_token' });
+      expect(await send(await idp.sign({ ...accessClaims(), sub: 'access-user-2' }))).toMatchObject({ status: 403, reason: 'subject_not_allowed' });
+    });
   });
 
   it('rejects alg=none, HS256 symmetric token, bad signature, missing exp/sub, wrong iss/aud, and unknown kid with 401 invalid_token', async () => {

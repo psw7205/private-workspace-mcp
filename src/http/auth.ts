@@ -7,7 +7,7 @@ import {
 } from '@modelcontextprotocol/server';
 import { createRemoteJWKSet, errors as joseErrors, jwtVerify, type JWTPayload } from 'jose';
 
-import { validateHttpsUrl, type OAuthConfig } from './config.js';
+import { validateHttpsUrl, type OAuthConfig, type OAuthTokenSource } from './config.js';
 
 const CLOCK_TOLERANCE_SECONDS = 30;
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 5_000;
@@ -110,7 +110,7 @@ export async function resolveJwksUri(
   throw new Error(`failed to discover jwks_uri from MCP_OAUTH_ISSUER (${lastReason})`);
 }
 
-/** Creates the per-request JWT Bearer authenticator for `--http` mode (ADR-009 §4.4). */
+/** Creates the per-request JWT authenticator for `--http` mode (ADR-009 §4.4). */
 export function createJwtAuthenticator(options: CreateJwtAuthenticatorOptions): JwtAuthenticator {
   const { oauth, publicUrl, jwksUrl } = options;
   const resourceMetadataUrl = getOAuthProtectedResourceMetadataUrl(publicUrl);
@@ -127,7 +127,7 @@ export function createJwtAuthenticator(options: CreateJwtAuthenticatorOptions): 
   return {
     resourceMetadataUrl,
     async authenticate(request: Request): Promise<AuthOutcome> {
-      const token = parseBearerToken(request.headers.get('authorization'));
+      const token = readToken(request.headers, oauth.tokenSource);
       if (token === undefined) {
         return {
           ok: false,
@@ -231,6 +231,11 @@ export function createJwtAuthenticator(options: CreateJwtAuthenticatorOptions): 
       return { ok: true, authInfo, subject };
     },
   };
+}
+
+function readToken(headers: Headers, source: OAuthTokenSource): string | undefined {
+  if (source === 'authorization') return parseBearerToken(headers.get('authorization'));
+  return headers.get('cf-access-jwt-assertion')?.trim() || undefined;
 }
 
 function parseBearerToken(header: string | null): string | undefined {

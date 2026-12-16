@@ -112,6 +112,7 @@ tool 인자와 동작, error code, 환경 변수 전체 목록이다. 처음 연
 | `MCP_OAUTH_ISSUER` | (필수) | 외부 IdP의 Issuer URL(예: `https://tenant.example.com/`). `https://` 필수(로컬 테스트 제외), query·fragment 금지. JWT `iss` 및 discovery 응답 `issuer`와 정확히 일치해야 함 |
 | `MCP_OAUTH_ALLOWED_SUBJECTS` | (필수) | 쉼표 구분 허용 JWT `sub` 목록(최소 1개, 빈 항목·중복 금지). 목록에 없는 `sub`는 `403 access_denied` |
 | `MCP_OAUTH_AUDIENCE` | 정규화된 `MCP_HTTP_PUBLIC_URL` | JWT access token의 `aud`에 포함되어야 하는 MCP API 전용 식별자. IdP가 공개 URL과 다른 식별자를 발급할 때만 지정한다. 로그인용 ID token의 audience인 OAuth Client ID와 구분한다 |
+| `MCP_OAUTH_TOKEN_SOURCE` | `authorization` | JWT를 읽을 헤더. `authorization`은 `Authorization: Bearer`, `cloudflare-access`는 Cloudflare Access가 보내는 `Cf-Access-Jwt-Assertion`만 읽는다. `cloudflare-access`에서는 `MCP_OAUTH_AUDIENCE`(Access 앱의 AUD tag)가 필수이고 `MCP_OAUTH_REQUIRED_SCOPES`를 쓸 수 없다 |
 | `MCP_OAUTH_JWKS_URI` | (없음 -> startup discovery) | JWKS URL(`https://` 필수, 로컬 테스트 제외). 미설정 시 startup에서 OIDC(`/.well-known/openid-configuration`) -> RFC 8414(`/.well-known/oauth-authorization-server`) 순으로 조회 |
 | `MCP_OAUTH_REQUIRED_SCOPES` | (없음) | 쉼표 또는 공백 구분 필수 OAuth scope 목록. 토큰 `scope` 문자열 또는 `scp` 배열에 모두 있어야 통과, 부족 시 `403 insufficient_scope` |
 | `MCP_OAUTH_ALGORITHMS` | `RS256,RS384,RS512,PS256,PS384,PS512,ES256,ES384,ES512,EdDSA` | 허용 비대칭 JWS 알고리즘 목록(쉼표 구분). `none`과 대칭키(`HS*`)는 startup 거부 |
@@ -120,7 +121,7 @@ tool 인자와 동작, error code, 환경 변수 전체 목록이다. 처음 연
 
 - `/.well-known/oauth-protected-resource<mcp-path>` 및 `/.well-known/oauth-protected-resource`: 미인증 RFC 9728 Protected Resource Metadata(`GET`/`HEAD`/`OPTIONS`).
 - `/healthz`: 미인증 health probe(`GET`/`HEAD`, `{"status":"ok"}`, rate limit 제외, host 경로 비노출).
-- `<mcp-path>`: Streamable HTTP MCP endpoint(`2026-07-28` modern + `2025-era` stateless fallback). `Authorization: Bearer <JWT>` 필수.
+- `<mcp-path>`: Streamable HTTP MCP endpoint(`2026-07-28` modern + `2025-era` stateless fallback). `Authorization: Bearer <JWT>` 필수(`MCP_OAUTH_TOKEN_SOURCE=cloudflare-access`면 `Cf-Access-Jwt-Assertion: <JWT>`).
 - HTTP 모드 audit: 모든 `tool_call` 레코드에 검증된 `subject`와 `client_id`가 추가된다. Host/Origin/rate limit/인증 거부 및 런타임 JWKS 장애(`503`)는 `event: "http_rejected"`(`status`, `reason`, `method`, `path`, 서명 검증 후 거절 시 `subject`·`client_id`)로 기록되며 raw 토큰은 남기지 않는다.
 
 ### CLI 인자

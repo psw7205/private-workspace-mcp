@@ -1,10 +1,10 @@
-# HTTP OAuth 외부 IdP 후보 조사 (채택 전)
+# HTTP OAuth 외부 IdP 후보 조사
 
 - 조사 기준일 2026-12-17
-- 상태 검토 중
+- 상태 Cloudflare Access Managed OAuth 채택(ADR-009 4.4절 Amendment)
 - 관련 문서 [ADR-009](../adr/009-http-transport.md), [HTTP/OAuth 환경 변수](../reference.md#http--oauth-환경-변수---http-전용), [Gemini 연결 절차](../getting-started.md#gemini-웹-custom-connector-연결-streamable-http)
 
-**의도**는 개인 workspace를 Gemini 웹에 연결하면서 `private-workspace-mcp --http`의 인증 방식을 유지하고 운영 부담을 줄이는 것이다. 로그인과 토큰 발급은 외부 Authorization Server가 맡는다. 아래 평가는 공급자 문서와 현재 서버 구현을 대조한 결과이며, Gemini 웹에서 실제 연결을 확인한 후보는 없다.
+**의도**는 개인 workspace를 Gemini 웹에 연결하면서 `private-workspace-mcp --http`의 인증 방식을 유지하고 운영 부담을 줄이는 것이다. 로그인과 토큰 발급은 외부 Authorization Server가 맡는다. 아래 평가는 공급자 문서와 현재 서버 구현을 대조한 결과이며, Gemini 웹에서 실제 연결을 확인한 후보는 Cloudflare Access Managed OAuth뿐이다.
 
 ## 1. 후보별 비교
 
@@ -16,7 +16,7 @@
 | OCI IAM Identity Domains | 조건부 가능 | 미확인 | 도메인별 issuer와 discovery, resource와 audience 매핑, client 등록 |
 | Pocket ID v3 | 설정 후 가능 | 미확인 | API resource URI, client별 권한, Gemini의 scope 요청 |
 | Keycloak | 설정 후 가능 | 지원 | 등록 정책, access token의 audience mapper |
-| Cloudflare Access Managed OAuth (beta) | 불가, 서버 변경 필요 | 지원 | `Cf-Access-Jwt-Assertion` 검증 모드 추가, Gemini의 `resource` 전송과 discovery |
+| Cloudflare Access Managed OAuth (beta) | 설정 후 가능 (`MCP_OAUTH_TOKEN_SOURCE=cloudflare-access`) | 지원 | Gemini 웹에서 로그인과 tool 호출 확인. 토큰 갱신은 미확인 |
 | Cloudflare Access for SaaS (OIDC) | 미확인 | 미확인 | 실제 access token의 JWT 형식과 MCP 전용 audience |
 | Cloudflare Workers (`@cloudflare/workers-oauth-provider`) | 기본 구현으로 불가 | 지원 | KV에서 조회하는 opaque access token |
 | Google OAuth / GitHub OAuth App | 직접 불가 | 해당 없음 | 각 서비스 API용 사용자 토큰 |
@@ -34,7 +34,7 @@
 
 [Google OAuth 가이드](https://developers.google.com/connected-apps/mcp/oauth)는 authorization code 흐름과 PKCE, discovery에 필요한 필드, Google redirect URI 6개 패턴을 설명한다. 자동 등록에는 `registration_endpoint`가 필요하다. 수동 등록은 [Gemini의 Additional settings](https://developers.google.com/connected-apps/mcp/dev-mode/usage)에서 Client ID와 Client secret을 입력하고 IdP에 해당 커넥터의 실제 redirect URI를 등록한다.
 
-Google이 안내한 6개 패턴은 운영, sandbox, test 호스트별 `/r/`와 `/a/` 경로다. 모든 DCR 요청이 6개를 한꺼번에 보내는지, Gemini가 콜백의 `iss`(RFC 9207)를 항상 요구하는지는 실제 등록 시 확인할 항목이다. 같은 가이드에는 RFC 8707 `resource` 파라미터에 대한 설명이 없다. Auth0의 audience 매핑과 Cloudflare Managed OAuth가 모두 `resource`에 의존하므로 Gemini가 이를 보내는지도 확인한다. 이와 별개로 MCP 서버는 JWT의 `iss`를 항상 검증한다.
+Google이 안내한 6개 패턴은 운영, sandbox, test 호스트별 `/r/`와 `/a/` 경로다. 모든 DCR 요청이 6개를 한꺼번에 보내는지, Gemini가 콜백의 `iss`(RFC 9207)를 항상 요구하는지는 실제 등록 시 확인할 항목이다. 같은 가이드에는 RFC 8707 `resource` 파라미터에 대한 설명이 없지만, 이 값을 필수로 요구하는 Cloudflare Managed OAuth 로그인이 성공했으므로 Gemini는 이를 보낸다. 이와 별개로 MCP 서버는 JWT의 `iss`를 항상 검증한다.
 
 ## 3. 후보별 판단 근거
 
@@ -56,20 +56,21 @@ MCP URL을 API Identifier로 등록하고 [Resource Parameter Compatibility Prof
 
 [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)를 켜면 Access가 self-hosted 앱 앞에서 OAuth Authorization Server 역할을 한다. DCR, 로그인, Access policy 검사는 Cloudflare가 처리하고 허용되지 않은 요청은 origin에 전달하지 않는다. [API schema](https://github.com/cloudflare/api-schemas)에는 beta로 표시되어 있다.
 
-client가 받는 access token은 opaque 형식이다. Cloudflare는 이를 확인한 뒤 서명한 JWT를 `Cf-Access-Jwt-Assertion` 헤더로 origin에 보낸다. 현재 서버는 `Authorization: Bearer`의 JWT만 검증하므로 그대로는 연결할 수 없다. [Access JWT](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/)는 `RS256` 서명과 `iss`, `aud`, `sub`, `exp`를 포함하므로 기존 검증 로직과 설정을 다음 값으로 재사용할 수 있다.
+client가 받는 access token은 opaque 형식이다. Cloudflare는 이를 확인한 뒤 서명한 JWT를 `Cf-Access-Jwt-Assertion` 헤더로 origin에 보낸다. 서버는 `MCP_OAUTH_TOKEN_SOURCE=cloudflare-access`일 때 이 헤더를 검증한다([ADR-009 4.4절 Amendment](../adr/009-http-transport.md)). [Access JWT](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/)는 `RS256` 서명과 `iss`, `aud`, `sub`, `exp`를 포함하므로 나머지 검증은 Bearer 방식과 같다.
 
 | 설정 | 값 |
 |---|---|
 | `MCP_OAUTH_ISSUER` | `https://<team>.cloudflareaccess.com` |
-| `MCP_OAUTH_JWKS_URI` | `https://<team>.cloudflareaccess.com/cdn-cgi/access/certs` |
+| `MCP_OAUTH_JWKS_URI` | 지정하지 않는다. team 도메인의 OIDC discovery로 찾는다 |
 | `MCP_OAUTH_AUDIENCE` | Access 앱의 AUD tag |
 | `MCP_OAUTH_ALLOWED_SUBJECTS` | Access JWT의 `sub`. 사용자를 삭제했다가 다시 추가하면 값이 바뀐다 |
 
-채택하려면 Bearer 방식과 구분되는 인증 모드를 추가하고 ADR-009에 Amendment를 남긴다. 설계할 때 다음을 정한다.
+무료 플랜 계정에서 앱을 만들어 다음을 확인했다(2026-12-17).
 
-- Managed OAuth는 앱의 `401` 동작을 대체한다. 서버가 보내는 `WWW-Authenticate`와 Protected Resource Metadata를 이 모드에서 어떻게 처리할지 정한다.
-- 문서의 JWT 예시에는 scope와 client ID가 없다. 실제 토큰도 같다면 `MCP_OAUTH_REQUIRED_SCOPES`를 쓸 수 없고 audit의 `client_id`에는 `sub`가 기록된다.
-- hostname 전체를 Access로 보호하면 미인증 `/healthz`와 discovery 확인 절차가 달라질 수 있다.
+- Managed OAuth를 켤 수 있다. 미인증 요청의 `401`과 Protected Resource Metadata, Authorization Server Metadata는 Access가 직접 응답한다. `/healthz`도 외부에서는 `401`이다.
+- Google이 안내한 패턴의 redirect URI 6개를 담은 DCR 요청은 성공하고, 허용하지 않은 주소는 거부된다.
+- 인가 요청에 `resource`가 없으면 `400 invalid_target`으로 거부된다.
+- Gemini 웹에서 DCR과 로그인을 거쳐 `read_file`이 성공하고 audit에 `subject`가 남는다. 허용 목록에 없는 `sub`는 `403`으로 거부된다. `client_id`에는 `sub`와 같은 값이 기록된다.
 
 Access 앱의 `oauth_configuration.dynamic_client_registration.allowed_uris`에는 Google이 안내한 redirect URI 패턴 6개를 등록한다. 경로 끝의 `/*`는 허용되는 형식이다. `cf` CLI에는 전용 옵션이 없으므로 `cf zero-trust access applications create --body '<json>'`처럼 요청 본문에 설정을 넣는다. `update`는 전체 설정을 교체하는 `PUT`이므로 기존 설정을 조회해 함께 보낸다. `--dry-run`은 알 수 없는 필드도 통과시키므로 설정이 유효하다는 근거로 쓰지 않는다.
 
@@ -92,20 +93,18 @@ Access 앱의 `oauth_configuration.dynamic_client_registration.allowed_uris`에�
 | 다음 요금제 | 사용자당 월 $7 | 월 $35부터 |
 | 결제 수단 등록 | [무료 플랜도 필요](https://developers.cloudflare.com/cloudflare-one/setup/) | custom domain을 쓸 때 필요 |
 
-- Managed OAuth 문서에는 유료 플랜이나 추가 요금 조건이 없고, [출시 글](https://blog.cloudflare.com/managed-oauth-for-access)은 모든 Access 앱에서 지원한다고 설명한다. 무료 플랜에 포함된다고 명시한 문구는 찾지 못했으며 실제 활성화도 확인하지 않았다. beta 이후의 요금 안내도 찾지 못했다.
+- Managed OAuth 문서에는 유료 플랜이나 추가 요금 조건이 없고, [출시 글](https://blog.cloudflare.com/managed-oauth-for-access)은 모든 Access 앱에서 지원한다고 설명한다. 무료 플랜에 포함된다고 명시한 문구는 없지만 무료 플랜 계정에서 활성화되는 것을 확인했다. beta 이후의 요금 안내도 찾지 못했다.
 - Access는 [로그인한 사용자 수](https://developers.cloudflare.com/cloudflare-one/team-and-resources/users/seat-management/)로 seat를 계산한다. 한도를 넘으면 새 사용자의 로그인을 차단한다.
 - [Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)은 모든 플랜에서 쓸 수 있다. 고정된 공개 URL에 쓸 도메인 비용은 두 방식 모두 별도다.
 
 ## 5. 검토 우선순위와 확인 기준
 
-서버의 인증 방식을 바꿀지에 따라 우선 후보가 달라진다. 개인용 요금은 양쪽 모두 $0으로 예상되므로 비용은 결정 기준이 되지 않는다.
+두 방식 모두 서버 설정만으로 쓸 수 있다. 개인용 요금은 양쪽 모두 $0으로 예상되므로 비용은 결정 기준이 되지 않는다.
 
-- 서버를 그대로 두려면 Auth0 Free를 쓴다. 별도 IdP 배포 없이 DCR과 MCP 전용 JWT 발급을 함께 구성할 수 있다.
-- 서버 변경을 받아들일 수 있으면 Cloudflare Access Managed OAuth를 쓴다. Tunnel과 로그인을 한 곳에서 관리하고 허용되지 않은 요청을 origin 앞에서 막는다. 대신 Cloudflare 의존이 커지고 beta 기능에 기대게 된다.
+- Auth0 Free는 tunnel 공급자와 독립적이다. 별도 IdP 배포 없이 DCR과 MCP 전용 JWT 발급을 함께 구성할 수 있다.
+- Cloudflare Access Managed OAuth는 Tunnel과 로그인을 한 곳에서 관리하고 허용되지 않은 요청을 origin 앞에서 막는다. 대신 Cloudflare 의존이 커지고 beta 기능에 기대게 된다.
 
-**추천: Cloudflare Access Managed OAuth를 먼저 시험한다 - 이유는 설치 가이드가 이미 Cloudflare Tunnel을 전제로 하고, 서버를 고치기 전에 Gemini 로그인까지 확인할 수 있기 때문이다.** 로그인이나 무료 플랜 활성화에 실패하면 Auth0 Free로 진행한다. 기존 OCI 계정을 우선 활용한다면 OCI IAM의 discovery와 수동 등록부터 확인한다. 직접 운영할 계획이라면 Pocket ID v3와 Keycloak을 비교한다.
-
-Managed OAuth는 서버를 고치기 전에 테스트용 Access 앱과 Tunnel로 Gemini 로그인을 시도한다. 로그인 뒤 서버 audit에 `http_rejected`(`401`)가 남으면 요청이 Access를 통과해 origin에 도달한 것이다. `reason`이 `invalid_token`이면 `Authorization` 헤더도 origin에 전달된 것이고, `missing_token`이면 유효한 Bearer 헤더가 전달되지 않은 것이다.
+**추천: Cloudflare Access Managed OAuth - 이유는 Gemini 웹 연결을 확인했고, 설치 가이드가 전제하는 Cloudflare Tunnel과 로그인을 같은 곳에서 관리할 수 있기 때문이다.** beta 기능의 조건이 바뀌거나 Cloudflare 의존을 피해야 하면 Auth0 Free를 검토한다. 기존 OCI 계정을 우선 활용한다면 OCI IAM의 discovery와 수동 등록부터 확인한다. 직접 운영할 계획이라면 Pocket ID v3와 Keycloak을 비교한다.
 
 후보를 채택하기 전에 읽기 전용 테스트 workspace에서 다음을 확인한다.
 

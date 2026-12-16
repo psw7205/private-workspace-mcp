@@ -17,6 +17,14 @@ const ALLOWED_ALGORITHM_SET: ReadonlySet<string> = new Set(ALLOWED_OAUTH_ALGORIT
 // RFC 6749 §3.3 scope-token: %x21 / %x23-5B / %x5D-7E
 const SCOPE_TOKEN_PATTERN = /^[\u0021\u0023-\u005B\u005D-\u007E]+$/;
 
+export const OAUTH_TOKEN_SOURCES = ['authorization', 'cloudflare-access'] as const;
+
+/**
+ * Request header that carries the JWT: `Authorization: Bearer`, or the `Cf-Access-Jwt-Assertion`
+ * that Cloudflare Access sends to the origin (the client itself only holds an opaque token).
+ */
+export type OAuthTokenSource = (typeof OAUTH_TOKEN_SOURCES)[number];
+
 export interface OAuthConfig {
   /** Exact issuer string expected in JWT `iss` and discovery `issuer` (preserves trailing slash). */
   issuer: string;
@@ -30,6 +38,8 @@ export interface OAuthConfig {
   requiredScopes: readonly string[];
   /** Asymmetric JWS algorithms accepted during verification (never `none` or `HS*`). */
   algorithms: readonly AllowedOAuthAlgorithm[];
+  /** The only header a token is read from; the other one is ignored. */
+  tokenSource: OAuthTokenSource;
 }
 
 export interface HttpConfig {
@@ -96,6 +106,17 @@ export function loadHttpConfig(env: Record<string, string | undefined>): HttpCon
   const allowedSubjects = parseUniqueList('MCP_OAUTH_ALLOWED_SUBJECTS', env.MCP_OAUTH_ALLOWED_SUBJECTS, true);
   const requiredScopes = parseRequiredScopes(env.MCP_OAUTH_REQUIRED_SCOPES);
   const algorithms = parseAlgorithms(env.MCP_OAUTH_ALGORITHMS);
+  const tokenSource = parseTokenSource(env.MCP_OAUTH_TOKEN_SOURCE);
+  if (tokenSource === 'cloudflare-access') {
+    // The Access assertion has the application AUD tag as `aud` and carries no scopes, so the default
+    // audience or any required scope would reject every request.
+    if (env.MCP_OAUTH_AUDIENCE === undefined) {
+      throw new Error('MCP_OAUTH_AUDIENCE is required when MCP_OAUTH_TOKEN_SOURCE is cloudflare-access');
+    }
+    if (requiredScopes.length > 0) {
+      throw new Error('MCP_OAUTH_REQUIRED_SCOPES is not supported when MCP_OAUTH_TOKEN_SOURCE is cloudflare-access');
+    }
+  }
 
   return {
     publicUrl,
@@ -111,6 +132,7 @@ export function loadHttpConfig(env: Record<string, string | undefined>): HttpCon
       allowedSubjects,
       requiredScopes,
       algorithms,
+      tokenSource,
     },
   };
 }
@@ -194,6 +216,13 @@ function parseRequiredScopes(raw: string | undefined): string[] {
     }
   }
   return scopes;
+}
+
+function parseTokenSource(raw: string | undefined): OAuthTokenSource {
+  if (raw === undefined) return 'authorization';
+  const source = OAUTH_TOKEN_SOURCES.find((candidate) => candidate === raw.trim());
+  if (source === undefined) throw new Error(`MCP_OAUTH_TOKEN_SOURCE must be one of ${OAUTH_TOKEN_SOURCES.join(', ')}`);
+  return source;
 }
 
 function parseAlgorithms(raw: string | undefined): AllowedOAuthAlgorithm[] {

@@ -23,6 +23,7 @@
 
 - **외부 IdP 분리**: 서버는 OAuth 2.0/2.1 Resource Server 역할만 맡고 로그인·토큰 발급은 외부 IdP에 위임한다. `MCP_HTTP_PUBLIC_URL`, `MCP_OAUTH_ISSUER`, `MCP_OAUTH_ALLOWED_SUBJECTS` 중 하나라도 없으면 startup에서 실패한다(fail closed).
 - **JWT/JWKS 검증**: `jose`로 비대칭 알고리즘 화이트리스트(`RS*`/`PS*`/`ES*`/`EdDSA`)만 허용하고 `none`과 대칭키(`HS*`)는 startup에서 거부한다. `iss`, `aud`, `exp`(30초 clock tolerance), `sub` allowlist, 선택적 `scope`/`scp`를 검증한다. `sub` allowlist는 scope보다 먼저 평가해 비허용 사용자에게 필수 scope가 유출되지 않게 한다(`403 access_denied`).
+- **JWT 헤더 고정**: `MCP_OAUTH_TOKEN_SOURCE`로 고른 헤더 하나에서만 JWT를 읽고 다른 헤더로 넘어가지 않는다. `cloudflare-access`의 `Cf-Access-Jwt-Assertion`도 헤더가 있다는 사실만으로 믿지 않고 위 검증을 모두 적용하므로, Access를 우회한 요청이나 다른 Access 앱의 토큰은 거부한다.
 - **네트워크·브라우저 경계**: 기본 바인딩은 `127.0.0.1` loopback이며 TLS 종료는 앞단 터널(`cloudflared` 등)이나 리버스 프록시에 맡긴다. `Host`·`Origin` 검증(DNS rebinding·CSRF 방어), 요청 본문 크기 상한(`413`), 프로세스 전역 rate limit(`429`), HTTP 서버 timeout으로 표면을 줄인다.
 - **업스트림 장애 분리**: 런타임 JWKS 네트워크·5xx 장애는 `401`이 아니라 `503 Service Unavailable`(`Retry-After: 5`)로 응답해 일시 장애 시 client가 정상 OAuth 세션을 파기하지 않게 한다.
 

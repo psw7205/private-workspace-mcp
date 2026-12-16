@@ -24,6 +24,7 @@ describe('loadHttpConfig', () => {
       allowedSubjects: ['auth0|owner-1'],
       requiredScopes: [],
       algorithms: [...ALLOWED_OAUTH_ALGORITHMS],
+      tokenSource: 'authorization',
     });
   });
 
@@ -75,6 +76,7 @@ describe('loadHttpConfig', () => {
       allowedSubjects: ['user-1', 'user-2'],
       requiredScopes: ['mcp:read', 'mcp:write'],
       algorithms: ['RS256', 'ES256', 'EdDSA'],
+      tokenSource: 'authorization',
     });
   });
 
@@ -86,6 +88,12 @@ describe('loadHttpConfig', () => {
     });
     expect(config.allowedOrigins).toEqual(['mcp.example.com', 'localhost']);
     expect(config.oauth.requiredScopes).toEqual(['openid', 'profile', 'mcp:read']);
+  });
+
+  it('accepts cloudflare-access token source with an explicit audience', () => {
+    const { oauth } = loadHttpConfig({ ...minimalEnv, MCP_OAUTH_TOKEN_SOURCE: 'cloudflare-access', MCP_OAUTH_AUDIENCE: 'aud-tag' });
+    expect(oauth.tokenSource).toBe('cloudflare-access');
+    expect(oauth.audience).toBe('aud-tag');
   });
 
   it.each([
@@ -126,6 +134,13 @@ describe('loadHttpConfig', () => {
     ['origin with path', { ...minimalEnv, MCP_HTTP_ALLOWED_ORIGINS: 'localhost/path' }],
     ['empty origin entry', { ...minimalEnv, MCP_HTTP_ALLOWED_ORIGINS: 'localhost,' }],
     ['blank host', { ...minimalEnv, MCP_HTTP_HOST: '   ' }],
+    ['unknown token source', { ...minimalEnv, MCP_OAUTH_TOKEN_SOURCE: 'x-custom-header' }],
+    ['blank token source', { ...minimalEnv, MCP_OAUTH_TOKEN_SOURCE: ' ' }],
+    ['cloudflare-access without audience', { ...minimalEnv, MCP_OAUTH_TOKEN_SOURCE: 'cloudflare-access' }],
+    [
+      'cloudflare-access with required scopes',
+      { ...minimalEnv, MCP_OAUTH_TOKEN_SOURCE: 'cloudflare-access', MCP_OAUTH_AUDIENCE: 'aud-tag', MCP_OAUTH_REQUIRED_SCOPES: 'mcp:read' },
+    ],
     ['blank audience', { ...minimalEnv, MCP_OAUTH_AUDIENCE: '   ' }],
   ])('fails closed on %s', (_label, env) => {
     expect(() => loadHttpConfig(env)).toThrow();
@@ -169,5 +184,6 @@ describe('parseCli and describeHttpConfig', () => {
     expect(joined).toContain('auth0|owner-1');
     expect(joined).toContain('mcp:read');
     expect(joined).toContain('120/min');
+    expect(joined).toContain('token=authorization');
   });
 });

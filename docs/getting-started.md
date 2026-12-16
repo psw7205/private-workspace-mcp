@@ -210,6 +210,26 @@ Gemini 웹(`gemini.google.com/customize/connectors`) 같은 원격 HTTPS MCP cli
 
 고정 client를 쓰는 경우 DCR을 켤 필요가 없다. IdP에 [Gemini가 제공하는 redirect URI](https://developers.google.com/connected-apps/mcp/oauth)를 정확히 등록하고 Gemini에서 커넥터를 추가할 때 해당 client의 자격 증명을 입력한다.
 
+#### Cloudflare Access를 쓰는 경우
+
+Cloudflare Tunnel을 쓴다면 [Access Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)(beta)로 로그인까지 맡길 수 있다. 이 경우 Auth0 설정은 필요 없다.
+
+1. Zero Trust에서 `mcp.example.com` 전체를 보호하는 self-hosted 앱을 만들고, 본인 이메일만 허용하는 Allow policy를 붙인다. DNS와 tunnel보다 앱을 먼저 만들어야 보호되지 않은 주소가 공개되지 않는다.
+2. 앱의 **Advanced settings**에서 **Managed OAuth**를 켜고, **Allowed redirect URIs**에 [Gemini의 redirect URI](https://developers.google.com/connected-apps/mcp/oauth) 패턴 6개를 넣는다.
+3. tunnel의 hostname 설정에서 [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access)를 켜고 같은 앱을 지정한다.
+4. 아래 명령의 `MCP_OAUTH_*` 값을 다음으로 바꾼다.
+
+   ```sh
+   MCP_OAUTH_ISSUER=https://<team>.cloudflareaccess.com
+   MCP_OAUTH_TOKEN_SOURCE=cloudflare-access
+   MCP_OAUTH_AUDIENCE=<Access 앱의 AUD tag>
+   MCP_OAUTH_ALLOWED_SUBJECTS='<본인의 Access sub>'
+   ```
+
+`sub`를 모르면 임시 값으로 서버를 띄우고 한 번 로그인한다. 서명 검증을 통과한 요청이 `403`으로 거부되면서 audit에 `subject`가 남는다. 본인이 로그인한 기록인지 확인하고 그 값으로 바꿔 다시 시작한다.
+
+Access가 hostname 전체를 보호하므로 외부에서 `/healthz`를 호출하면 `401`이 정상이다. discovery 응답은 Access가 대신 보낸다.
+
 ### 2. 설정 검증 (`--http --check`)
 
 ```sh

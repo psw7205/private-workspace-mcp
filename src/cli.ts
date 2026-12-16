@@ -64,7 +64,7 @@ export function describeHttpConfig(http: HttpConfig): string[] {
   return [
     `http: listen http://${hostDisplay}:${http.port}${http.mcpPath} (public ${http.publicUrl.href}, rate limit ${http.rateLimitPerMin}/min)`,
     `http origins: ${http.allowedOrigins.join(', ')}`,
-    `oauth: issuer=${oauth.issuer} audience=${oauth.audience} jwks=${oauth.jwksUri ?? 'discovery'}`,
+    `oauth: issuer=${oauth.issuer} audience=${oauth.audience} jwks=${oauth.jwksUri ?? 'discovery'} token=${oauth.tokenSource}`,
     `oauth subjects: ${oauth.allowedSubjects.join(', ')}`,
     `oauth scopes: ${oauth.requiredScopes.length > 0 ? oauth.requiredScopes.join(', ') : '(none)'}`,
     `oauth algorithms: ${oauth.algorithms.join(', ')}`,
