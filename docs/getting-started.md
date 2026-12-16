@@ -201,14 +201,14 @@ Gemini 웹(`gemini.google.com/customize/connectors`) 같은 원격 HTTPS MCP cli
 
 ### 1. 외부 IdP 준비 (Auth0 무료 플랜 예시)
 
-1. Auth0 Dashboard에서 **Applications > APIs > Create API**로 새 API를 만든다.
-   - **Identifier**: 외부에서 접속할 MCP URL과 정확히 같게 둔다(예: `https://mcp.example.com/mcp`).
-   - access token TTL은 짧게(예: 300~900초) 두고 refresh token을 사용한다.
-2. **Settings > Advanced**에서 다음 두 옵션을 켠다.
-   - **OIDC Dynamic Application Registration** (Gemini 웹의 DCR 지원)
-   - **Resource Parameter Compatibility Profile** (RFC 8707 `resource` 파라미터를 `aud`로 매핑)
-3. Auth0에서 본인 계정으로 로그인해 JWT `sub` 값(예: `auth0|...` 또는 `google-oauth2|...`)을 확인한다. 이 값을 `MCP_OAUTH_ALLOWED_SUBJECTS`에 넣어 같은 tenant의 다른 계정이 접근하지 못하게 막는다.
-   - *(참고)* 외부 IdP에서 DCR 대신 고정 client를 쓰는 경우, Gemini 등록 화면의 **Additional settings**에 IdP의 `Client ID`와 `Client secret`을 입력하고 IdP에 Google의 redirect URI를 등록한다.
+1. Auth0 Dashboard의 **Applications > APIs > Create API**에서 MCP 전용 API를 만든다. **Identifier**는 정규화된 `MCP_HTTP_PUBLIC_URL`과 일치시킨다(예: `https://mcp.example.com/mcp`). 서명 알고리즘은 `RS256`을 사용하고 access token 수명은 짧게 둔다(예: 300~900초). 로그인 상태를 유지하려면 refresh token 발급도 설정한다.
+2. tenant의 **Settings > Advanced**에서 [Resource Parameter Compatibility Profile](https://support.auth0.com/center/s/article/mcp-audience-error-with-auth0)을 켠다. Gemini가 보내는 `resource`가 API Identifier와 일치해야 MCP 전용 `aud`가 발급된다.
+3. Gemini가 client를 자동 등록하도록 하려면 **OIDC Dynamic Application Registration**을 켠다. [DCR을 열면 누구나 이 tenant에 앱을 등록할 수 있다](https://support.auth0.com/center/s/article/Dynamic-Client-Registration). 자동 등록된 앱은 다음 두 조건을 모두 충족해야 한다.
+   - 본인이 사용할 로그인 수단을 [domain-level connection](https://support.auth0.com/center/s/article/error-enabling-domain-connection-for-a-third-party-application)으로 설정한다.
+   - MCP API가 `Allow All`이어도 [third-party 앱에 client grant](https://auth0.com/docs/get-started/applications/third-party-applications/security-controls)가 필요하다. 앱별로 권한을 부여하려면 아래 "4. Gemini 웹에 Custom Connector 등록"에서 앱이 생성된 뒤 해당 앱에 필요한 사용자 권한만 부여하고 연결을 재시도한다. third-party 기본 권한을 사용하면 다른 third-party 앱에도 적용된다.
+4. Auth0에서 본인 계정의 `sub` 값(예: `auth0|...` 또는 `google-oauth2|...`)을 확인해 `MCP_OAUTH_ALLOWED_SUBJECTS`에 넣는다. `MCP_OAUTH_REQUIRED_SCOPES`를 설정한다면 해당 권한이 API와 client grant에 포함되어야 한다.
+
+고정 client를 쓰는 경우 DCR을 켤 필요가 없다. IdP에 [Gemini가 제공하는 redirect URI](https://developers.google.com/connected-apps/mcp/oauth)를 정확히 등록하고 Gemini에서 커넥터를 추가할 때 해당 client의 자격 증명을 입력한다.
 
 ### 2. 설정 검증 (`--http --check`)
 

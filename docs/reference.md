@@ -111,7 +111,7 @@ tool 인자와 동작, error code, 환경 변수 전체 목록이다. 처음 연
 | `MCP_HTTP_RATE_LIMIT_PER_MIN` | `120` | 프로세스 전역 분당 최대 HTTP 요청 수(`/healthz` 제외). 초과 시 `429 Too Many Requests` + `Retry-After` |
 | `MCP_OAUTH_ISSUER` | (필수) | 외부 IdP의 Issuer URL(예: `https://tenant.example.com/`). `https://` 필수(로컬 테스트 제외), query·fragment 금지. JWT `iss` 및 discovery 응답 `issuer`와 정확히 일치해야 함 |
 | `MCP_OAUTH_ALLOWED_SUBJECTS` | (필수) | 쉼표 구분 허용 JWT `sub` 목록(최소 1개, 빈 항목·중복 금지). 목록에 없는 `sub`는 `403 access_denied` |
-| `MCP_OAUTH_AUDIENCE` | 정규화된 `MCP_HTTP_PUBLIC_URL` | 기대하는 JWT `aud` 값. Cloudflare Access 등 `aud`가 URL이 아닌 IdP에서 오버라이드 |
+| `MCP_OAUTH_AUDIENCE` | 정규화된 `MCP_HTTP_PUBLIC_URL` | JWT access token의 `aud`에 포함되어야 하는 MCP API 전용 식별자. IdP가 공개 URL과 다른 식별자를 발급할 때만 지정한다. 로그인용 ID token의 audience인 OAuth Client ID와 구분한다 |
 | `MCP_OAUTH_JWKS_URI` | (없음 -> startup discovery) | JWKS URL(`https://` 필수, 로컬 테스트 제외). 미설정 시 startup에서 OIDC(`/.well-known/openid-configuration`) -> RFC 8414(`/.well-known/oauth-authorization-server`) 순으로 조회 |
 | `MCP_OAUTH_REQUIRED_SCOPES` | (없음) | 쉼표 또는 공백 구분 필수 OAuth scope 목록. 토큰 `scope` 문자열 또는 `scp` 배열에 모두 있어야 통과, 부족 시 `403 insufficient_scope` |
 | `MCP_OAUTH_ALGORITHMS` | `RS256,RS384,RS512,PS256,PS384,PS512,ES256,ES384,ES512,EdDSA` | 허용 비대칭 JWS 알고리즘 목록(쉼표 구분). `none`과 대칭키(`HS*`)는 startup 거부 |
