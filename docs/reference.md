@@ -7,6 +7,8 @@ tool 인자와 동작, error code, 환경 변수 전체 목록이다. 처음 연
 - [Git tools (opt-in)](#git-tools-opt-in)
 - [Error codes](#error-codes)
 - [환경 변수](#환경-변수)
+- [HTTP / OAuth 환경 변수 (`--http` 전용)](#http--oauth-환경-변수---http-전용)
+- [CLI 인자](#cli-인자)
 - [Git 운영 메모](#git-운영-메모)
 
 ## 공통 규칙
@@ -96,13 +98,40 @@ tool 인자와 동작, error code, 환경 변수 전체 목록이다. 처음 연
 - stdout은 MCP protocol 전용이다. startup 메시지는 stderr로, audit log는 `WORKSPACE_AUDIT_LOG`가 있으면 그 파일로, 없으면 stderr로 나간다.
 - startup 메시지와 `--check` 첫 줄은 `private-workspace-mcp <version>+<build>`로 시작한다. `<build>`는 `get_workspace_info`의 `server_build`와 같다.
 
+## HTTP / OAuth 환경 변수 (`--http` 전용)
+
+`--http`와 `--http --check`에서만 읽고 검증한다(ADR-009). `stdio` 모드에서는 무시한다. 필수 값이 없거나 형식이 틀리면 startup에서 exit 1로 종료한다(fail closed).
+
+| env | 기본값 | 설명 |
+|-----|--------|------|
+| `MCP_HTTP_PUBLIC_URL` | (필수) | 외부 client가 접속하는 MCP endpoint 공개 URL(예: `https://mcp.example.com/mcp`). `https://` 필수(로컬 테스트용 `localhost`·`127.0.0.1`만 `http://` 허용). query·fragment·credential 금지. `/healthz` 및 `/.well-known/*`와 충돌 금지. 루트 `/` 외 trailing slash는 제거해 정규화 |
+| `MCP_HTTP_HOST` | `127.0.0.1` | listen bind 주소. `127.0.0.1`·`::1`·`localhost` 외 주소를 주면 stderr에 non-loopback 경고를 출력 |
+| `MCP_HTTP_PORT` | `3000` | `1`~`65535` 정수 |
+| `MCP_HTTP_ALLOWED_ORIGINS` | (없음) | 브라우저 기반 MCP client(예: 로컬 MCP Inspector)를 위한 추가 허용 `Origin` hostname 목록(쉼표 구분, scheme/port/path 없음, IPv6는 `[::1]`). `MCP_HTTP_PUBLIC_URL`의 hostname은 항상 포함 |
+| `MCP_HTTP_RATE_LIMIT_PER_MIN` | `120` | 프로세스 전역 분당 최대 HTTP 요청 수(`/healthz` 제외). 초과 시 `429 Too Many Requests` + `Retry-After` |
+| `MCP_OAUTH_ISSUER` | (필수) | 외부 IdP의 Issuer URL(예: `https://tenant.example.com/`). `https://` 필수(로컬 테스트 제외), query·fragment 금지. JWT `iss` 및 discovery 응답 `issuer`와 정확히 일치해야 함 |
+| `MCP_OAUTH_ALLOWED_SUBJECTS` | (필수) | 쉼표 구분 허용 JWT `sub` 목록(최소 1개, 빈 항목·중복 금지). 목록에 없는 `sub`는 `403 access_denied` |
+| `MCP_OAUTH_AUDIENCE` | 정규화된 `MCP_HTTP_PUBLIC_URL` | 기대하는 JWT `aud` 값. Cloudflare Access 등 `aud`가 URL이 아닌 IdP에서 오버라이드 |
+| `MCP_OAUTH_JWKS_URI` | (없음 -> startup discovery) | JWKS URL(`https://` 필수, 로컬 테스트 제외). 미설정 시 startup에서 OIDC(`/.well-known/openid-configuration`) -> RFC 8414(`/.well-known/oauth-authorization-server`) 순으로 조회 |
+| `MCP_OAUTH_REQUIRED_SCOPES` | (없음) | 쉼표 또는 공백 구분 필수 OAuth scope 목록. 토큰 `scope` 문자열 또는 `scp` 배열에 모두 있어야 통과, 부족 시 `403 insufficient_scope` |
+| `MCP_OAUTH_ALGORITHMS` | `RS256,RS384,RS512,PS256,PS384,PS512,ES256,ES384,ES512,EdDSA` | 허용 비대칭 JWS 알고리즘 목록(쉼표 구분). `none`과 대칭키(`HS*`)는 startup 거부 |
+
+### HTTP 엔드포인트 및 audit
+
+- `/.well-known/oauth-protected-resource<mcp-path>` 및 `/.well-known/oauth-protected-resource`: 미인증 RFC 9728 Protected Resource Metadata(`GET`/`HEAD`/`OPTIONS`).
+- `/healthz`: 미인증 health probe(`GET`/`HEAD`, `{"status":"ok"}`, rate limit 제외, host 경로 비노출).
+- `<mcp-path>`: Streamable HTTP MCP endpoint(`2026-07-28` modern + `2025-era` stateless fallback). `Authorization: Bearer <JWT>` 필수.
+- HTTP 모드 audit: 모든 `tool_call` 레코드에 검증된 `subject`와 `client_id`가 추가된다. Host/Origin/rate limit/인증 거부 및 런타임 JWKS 장애(`503`)는 `event: "http_rejected"`(`status`, `reason`, `method`, `path`, 서명 검증 후 거절 시 `subject`·`client_id`)로 기록되며 raw 토큰은 남기지 않는다.
+
 ### CLI 인자
 
 | 인자 | 동작 |
 |------|------|
 | (없음) | stdio MCP 서버로 대기 |
-| `--check` | 서버를 띄우지 않고 startup과 같은 검증만 한 뒤, 해석된 workspace root(canonical 경로)와 mode, limit, audit 출력처, 내용 검사 여부를 stderr에 요약한다. 설정이 틀리면 startup과 같은 오류를 내고 exit 1이다. `WORKSPACE_AUDIT_LOG`가 있으면 그 파일과 부모 directory에 쓸 수 있는지도 확인해 쓸 수 없으면 exit 1이다(serve는 이때 audit을 stderr로 보낸다). audit file은 만들지 않는다 |
-| `--version` | version 출력(build는 넣지 않음) |
+| `--http` | Streamable HTTP + OAuth 2.0/2.1 Resource Server로 대기 |
+| `--check` | stdio 기준 설정을 검증하고 해석된 workspace root(canonical 경로)·mode·limit·audit 출력처·내용 검사 여부를 stderr에 요약 후 종료. audit file 쓰기 권한도 확인(파일은 만들지 않음) |
+| `--http --check` | `--check`에 더해 HTTP/OAuth 설정을 오프라인으로 검증하고 요약을 stderr에 출력 후 종료(IdP 네트워크 호출 없음) |
+| `--version` | version 출력(build는 넣지 않음, 다른 플래그와 조합 불가) |
 
 그 밖의 인자를 주면 usage를 내고 exit 2로 끝난다.
 

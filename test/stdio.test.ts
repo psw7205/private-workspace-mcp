@@ -949,7 +949,7 @@ describe('stdio server', () => {
       const result = await runCli(args, { WORKSPACE_ROOT: fixture.root });
       expect(result.code).toBe(2);
       expect(result.stdout).toBe('');
-      expect(result.stderr).toContain('Usage: private-workspace-mcp [--check | --version]');
+      expect(result.stderr).toContain('Usage: private-workspace-mcp [--http] [--check] | --version');
       expect(result.stderr).not.toContain('listening on stdio');
     });
   });

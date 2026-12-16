@@ -1,8 +1,13 @@
+import { Client } from '@modelcontextprotocol/client';
+import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 
-import type { AuditRecord } from '../src/audit/audit-log.js';
+import type { AuditEntry, AuditRecord } from '../src/audit/audit-log.js';
+import { loadConfig } from '../src/config/config.js';
 import { WorkspaceError } from '../src/errors/errors.js';
+import { createServerFactory } from '../src/server/server.js';
 import { runTool } from '../src/tools/run-tool.js';
+import { createFixture } from './helpers.js';
 
 function setup(timeoutMs = 1000) {
   const records: AuditRecord[] = [];
@@ -87,5 +92,49 @@ describe('runTool', () => {
     expect(JSON.parse((result.content[0] as { text: string }).text).error.code).toBe('TIMEOUT');
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ ok: false, error_code: 'TIMEOUT' });
+  });
+});
+
+describe('createServerFactory auth audit context', () => {
+  it('attaches subject and client_id to tool audit records when authInfo is present, and omits them otherwise', async () => {
+    const fixture = await createFixture();
+    try {
+      const config = await loadConfig({ WORKSPACE_ROOT: fixture.root });
+      const records: AuditEntry[] = [];
+      const factory = createServerFactory(config, (entry) => records.push(entry));
+
+      const callWith = async (ctx?: { era: 'modern' | 'legacy'; authInfo?: { token: string; clientId: string; scopes: string[]; extra?: Record<string, unknown> } }) => {
+        const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+        const server = factory(ctx);
+        const client = new Client({ name: 'pwmcp-test', version: '0.0.0' });
+        await server.connect(serverTransport);
+        await client.connect(clientTransport);
+        await client.callTool({ name: 'get_workspace_info', arguments: {} });
+        await client.close();
+        await server.close();
+      };
+
+      await callWith();
+      await callWith({
+        era: 'modern',
+        authInfo: { token: 'secret-token-never-logged', clientId: 'gemini-client', scopes: ['mcp:read'], extra: { subject: 'auth0|owner-1' } },
+      });
+
+      expect(records).toHaveLength(2);
+      expect(records[0]).toMatchObject({ event: 'tool_call', tool: 'get_workspace_info', ok: true });
+      expect(records[0]).not.toHaveProperty('subject');
+      expect(records[0]).not.toHaveProperty('client_id');
+
+      expect(records[1]).toMatchObject({
+        event: 'tool_call',
+        tool: 'get_workspace_info',
+        ok: true,
+        subject: 'auth0|owner-1',
+        client_id: 'gemini-client',
+      });
+      expect(JSON.stringify(records)).not.toContain('secret-token-never-logged');
+    } finally {
+      await fixture.cleanup();
+    }
   });
 });

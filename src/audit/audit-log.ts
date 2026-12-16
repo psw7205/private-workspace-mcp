@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { ErrorCode } from '../errors/errors.js';
 
 /** One record per tool call. Never contains file content or secrets (PRD 12). */
-export interface AuditRecord {
+export interface ToolCallAuditRecord {
   event: 'tool_call';
   timestamp: string;
   request_id: string;
@@ -16,6 +16,10 @@ export interface AuditRecord {
   path?: string;
   /** Set on write_file, edit_file, and multi_edit_file previews, which never write (M49, M81). */
   dry_run?: true;
+  /** Authenticated JWT subject (`sub`); set on HTTP requests (ADR-009). */
+  subject?: string;
+  /** Authenticated OAuth client identifier (`azp`/`client_id`); set on HTTP requests (ADR-009). */
+  client_id?: string;
   ok: boolean;
   duration_ms: number;
   bytes_read?: number;
@@ -32,7 +36,35 @@ export interface AuditRecord {
   error_detail?: string;
 }
 
-export type AuditSink = (record: AuditRecord) => void;
+/** Back-compatible alias for tool-call records. */
+export type AuditRecord = ToolCallAuditRecord;
+
+export type HttpRejectionReason =
+  | 'missing_token'
+  | 'invalid_token'
+  | 'jwks_unavailable'
+  | 'subject_not_allowed'
+  | 'insufficient_scope'
+  | 'invalid_host'
+  | 'invalid_origin'
+  | 'rate_limited';
+
+/** Recorded when the HTTP security layer rejects a request or upstream JWKS is unavailable (ADR-009). */
+export interface HttpSecurityAuditRecord {
+  event: 'http_rejected';
+  timestamp: string;
+  status: 401 | 403 | 429 | 503;
+  reason: HttpRejectionReason;
+  method: string;
+  path: string;
+  /** Set only after signature verification (subject_not_allowed, insufficient_scope). */
+  subject?: string;
+  client_id?: string;
+}
+
+export type AuditEntry = ToolCallAuditRecord | HttpSecurityAuditRecord;
+
+export type AuditSink = (record: AuditEntry) => void;
 
 /** stdout carries the MCP protocol, so audit records go to stderr as JSON Lines. */
 export const stderrAuditSink: AuditSink = (record) => {

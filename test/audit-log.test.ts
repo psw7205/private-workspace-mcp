@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFileAuditSink, type AuditRecord } from '../src/audit/audit-log.js';
+import { createFileAuditSink, type AuditRecord, type HttpSecurityAuditRecord } from '../src/audit/audit-log.js';
 
 function record(requestId: number): AuditRecord {
   return {
@@ -71,5 +71,23 @@ describe('createFileAuditSink', () => {
     sink(record(9));
 
     expect(writes.some((line) => line.includes('"request_id":"9"'))).toBe(true);
+  });
+
+  it('writes http_rejected security records alongside tool calls', async () => {
+    const sink = createFileAuditSink(file, 1_000_000);
+    const rejected: HttpSecurityAuditRecord = {
+      event: 'http_rejected',
+      timestamp: '2026-12-16T00:00:00.000Z',
+      status: 403,
+      reason: 'subject_not_allowed',
+      method: 'POST',
+      path: '/mcp',
+      subject: 'user-other',
+      client_id: 'client-1',
+    };
+    sink(rejected);
+
+    const parsed = JSON.parse((await readFile(file, 'utf8')).trim());
+    expect(parsed).toEqual(rejected);
   });
 });

@@ -14,8 +14,17 @@
   - prefix 없는 secret(비밀번호, connection string, AWS secret access key), base64 등으로 형식을 바꾼 key, Git history(`git_diff`·`git_show`·`git_log`)는 막지 못한다. 차단 자체가 "credential 형식 값이 있다"는 사실을 드러낸다. secret 파일은 workspace 밖에 두는 것이 1차 대응이고, 이 layer는 그 실수를 일부 잡을 뿐이다.
   - 문서화된 예제 값(AWS 문서의 예제 access key id 등)도 실제 key와 형식이 같아 막힌다. 파일별 예외는 없다.
 - **안전한 write**: 기본 read-only. `WORKSPACE_ROOTS`면 `WORKSPACE_READ_WRITE`에 나열한 workspace만 쓸 수 있다(`WORKSPACE_READ_WRITE` 없이 `WORKSPACE_MODE=read-write`면 모든 workspace). 기존 파일은 revision이 일치할 때만 temp file + fsync + atomic rename으로 교체하고, 새 파일은 `link()`로 생성해 덮어쓰지 않는다.
-- **audit**: tool call마다 JSON Lines 1건(요청 id, tool, `WORKSPACE_ROOTS`면 workspace 이름, path, write tool의 dry run이면 `dry_run: true`, 성공 여부, 소요 시간, bytes, error code, 내용 검사로 막히면 `error_detail`의 pattern id, `search_text`가 건너뛴 파일 수 `content_blocked`). 파일 내용과 secret은 기록하지 않는다.
+- **audit**: tool call마다 JSON Lines 1건(요청 id, tool, `WORKSPACE_ROOTS`면 workspace 이름, path, write tool의 dry run이면 `dry_run: true`, HTTP 모드면 검증된 `subject`·`client_id`, 성공 여부, 소요 시간, bytes, error code, 내용 검사로 막히면 `error_detail`의 pattern id, `search_text`가 건너뛴 파일 수 `content_blocked`). HTTP 보안 거부(Host/Origin/rate limit/인증 실패)와 런타임 JWKS 장애(`503`)는 `event: "http_rejected"`로 기록한다. 파일 내용, secret, raw Bearer 토큰은 기록하지 않는다.
 - **오류 비노출**: client에 가는 message에는 host 절대 경로와 Node error message를 넣지 않는다. 모르는 오류는 `INTERNAL_ERROR`로 바꾸고 상세는 audit log에만 남긴다.
+
+## Streamable HTTP와 OAuth Resource Server (opt-in, ADR-009)
+
+`--http` 플래그를 줄 때만 Streamable HTTP listener가 열린다. 기본 실행(인자 없음)은 기존 `stdio` 그대로다.
+
+- **외부 IdP 분리**: 서버는 OAuth 2.0/2.1 Resource Server 역할만 맡고 로그인·토큰 발급은 외부 IdP에 위임한다. `MCP_HTTP_PUBLIC_URL`, `MCP_OAUTH_ISSUER`, `MCP_OAUTH_ALLOWED_SUBJECTS` 중 하나라도 없으면 startup에서 실패한다(fail closed).
+- **JWT/JWKS 검증**: `jose`로 비대칭 알고리즘 화이트리스트(`RS*`/`PS*`/`ES*`/`EdDSA`)만 허용하고 `none`과 대칭키(`HS*`)는 startup에서 거부한다. `iss`, `aud`, `exp`(30초 clock tolerance), `sub` allowlist, 선택적 `scope`/`scp`를 검증한다. `sub` allowlist는 scope보다 먼저 평가해 비허용 사용자에게 필수 scope가 유출되지 않게 한다(`403 access_denied`).
+- **네트워크·브라우저 경계**: 기본 바인딩은 `127.0.0.1` loopback이며 TLS 종료는 앞단 터널(`cloudflared` 등)이나 리버스 프록시에 맡긴다. `Host`·`Origin` 검증(DNS rebinding·CSRF 방어), 요청 본문 크기 상한(`413`), 프로세스 전역 rate limit(`429`), HTTP 서버 timeout으로 표면을 줄인다.
+- **업스트림 장애 분리**: 런타임 JWKS 네트워크·5xx 장애는 `401`이 아니라 `503 Service Unavailable`(`Retry-After: 5`)로 응답해 일시 장애 시 client가 정상 OAuth 세션을 파기하지 않게 한다.
 
 ## Git (opt-in)
 
@@ -43,7 +52,8 @@ read-write 모드에서는 model이 읽은 파일 내용에 심어진 지시(pro
 
 - **Responses API**: `require_approval: {"never": {"tool_names": ["get_workspace_info", "list_directory", "read_file", "find_files", "search_text"]}}`로 읽기 tool만 자동 실행하고 나머지는 승인을 받는다. `WORKSPACE_GIT=read-only`면 `git_status`, `git_diff`, `git_log`, `git_show`도 읽기 tool이지만 history는 deny 이름으로 막지 못하는 과거 내용을 드러내므로, 자동 실행 목록에 넣을지는 따로 판단한다. 쓰기가 필요 없으면 `allowed_tools`로 읽기 tool만 노출하거나 서버를 read-only로 띄운다.
 - **ChatGPT**: write tool 호출 확인 설정을 끄지 않는다. 다만 확인 창을 띄울지는 ChatGPT가 정한다. 모든 tool 자동 허용을 끈 connector에서도 `write_file`(`dry_run: true`) 호출이 확인 없이 실행됐다. 확인 없는 쓰기를 받아들일 수 없는 workspace는 read-only로 둔다.
-- **다른 MCP client**(Claude Code, Claude Desktop 등 stdio server를 직접 띄우는 client): 서버가 주는 신호는 annotations뿐이고 client마다 처리가 다르다. 그 client가 write tool 호출 전에 확인을 받는 것을 확인한 뒤에만 read-write를 켜고, 확인 없이 자동 실행하거나 annotations를 무시하는 client에서는 read-only로 둔다. 원격 workspace는 SSH 뒤의 stdio로만 연결한다([`getting-started.md`](getting-started.md#다른-mcp-client에서-쓰기)). TCP·HTTP listener와 public endpoint는 MCP 계층에 인증이 없으므로 열지 않는다(ADR-001 §16·§17, implementation notes M83).
+- **다른 MCP client**(Claude Code, Claude Desktop 등 stdio server를 직접 띄우는 client): 서버가 주는 신호는 annotations뿐이고 client마다 처리가 다르다. 그 client가 write tool 호출 전에 확인을 받는 것을 확인한 뒤에만 read-write를 켜고, 확인 없이 자동 실행하거나 annotations를 무시하는 client에서는 read-only로 둔다. 원격 workspace는 SSH 뒤의 stdio 또는 `--http`(OAuth Resource Server 필수, ADR-009)로 연결한다([`getting-started.md`](getting-started.md#다른-mcp-client에서-쓰기)).
+- **Gemini 웹 Custom Connector**: ChatGPT와 마찬가지로 write tool 실행 확인 UX는 Google이 제어한다. 확인 없는 쓰기를 받아들일 수 없는 workspace는 `read-only`(기본값)로 둔다.
 
 ## 알려진 한계
 
@@ -68,3 +78,4 @@ read-write 모드에서는 model이 읽은 파일 내용에 심어진 지시(pro
 - **Git: 호출당 비용**: 호출마다 `rev-parse`와 `config --list`가 추가로 돌아 child가 3~6개 뜬다. process당 동시 실행 2개 제한 때문에 여러 요청이 몰리면 대기 시간이 timeout에 포함된다.
 - **내용 기반 차단의 한계** (ADR-010 6절): prefix가 없는 secret(비밀번호, DB connection string, AWS secret access key, 사내 token)과 형식을 바꾼 secret(base64, JSON escape, 줄바꿈으로 나뉜 key)은 막지 못한다. 차단 자체가 "이 파일에 credential 형식 값이 있다"는 1 bit를 드러낸다. 차단 파일도 listing에는 보인다(M4와 다름). 오탐을 우회할 수단은 서버 전체 kill switch뿐이다. Git tool 출력에는 적용하지 않는다(ADR-010 5절).
 - **child 환경 변수 상속**: `tunnel-client`의 환경(`CONTROL_PLANE_API_KEY` 포함)이 MCP child에 그대로 상속된다. 서버는 환경 변수를 어떤 tool로도 노출하지 않지만, 격리가 필요하면 `--mcp-command`를 `env -u CONTROL_PLANE_API_KEY -u OPENAI_API_KEY ...`로 감싼다.
+- **HTTP/OAuth 외부 IdP 신뢰와 토큰 해지 지연** (ADR-009 5절): `--http` 모드는 토큰 발급·MFA 강도를 외부 IdP에 위임한다. JWKS 로컬 검증은 stateless라 IdP에서 토큰을 해지해도 `exp` 만료 전까지 유효하므로 짧은 access token TTL(5~15분) + refresh token 구성을 권장한다. 또한 서버는 loopback에서 평문 HTTP로 받으므로 앞단 터널·프록시의 TLS 종료와 loopback OS 접근 보호가 전제다. 터널 뒤에서는 모든 TCP 원격 주소가 `127.0.0.1`이므로 `X-Forwarded-For`를 신뢰하지 않고 프로세스 전역 rate limit을 적용한다.

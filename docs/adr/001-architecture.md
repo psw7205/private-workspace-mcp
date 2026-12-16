@@ -95,6 +95,8 @@ one MCP child process
 
 모델이 가장 단순하다.
 
+> **Amendment (2026-12-16):** `ADR-009`에 따라 명시적 `--http` 플래그로 opt-in Streamable HTTP transport를 추가한다. 기본 실행(인자 없음)은 기존 `stdio`를 유지한다.
+
 ---
 
 # 4. MCP Version
@@ -441,6 +443,8 @@ OpenAI Secure MCP Tunnel
 
 따라서 MCP server 자체에 public DNS/TLS/reverse proxy를 구축하지 않는다.
 
+> **Amendment (2026-12-16):** `ADR-009`에 따라 Gemini 웹 Custom Connector 등 원격 HTTPS MCP client를 위해 `--http` opt-in Streamable HTTP listener를 제공한다. 서버는 기본 `127.0.0.1` loopback에만 바인딩하며 TLS 종료와 공개 라우팅은 앞단 터널(`cloudflared` 등)이나 리버스 프록시에 위임한다.
+
 ---
 
 # 17. Authentication Boundary
@@ -462,6 +466,8 @@ stdio child process이므로 별도 network authentication을 구현하지 않�
 OS permission + workspace policy로 통제한다.
 
 > **Amendment (2026-09-23):** MCP 계층에 OAuth를 도입하지 않는다. ChatGPT connector는 "인증 없음"으로 만들고, 호출 가능 범위는 해당 tunnel에 Tunnels Use 권한을 가진 OpenAI 사용자로 정해진다. 이유: 배포 형태가 운영자 = 데이터 소유자인 self-host이고, public endpoint가 없어 요청은 OpenAI tunnel 경로로만 들어오며, MCP authorization spec은 HTTP transport 대상이다. OAuth를 붙이려면 HTTP transport 전환(3절, 16절 결정 번복)과 authorization server가 필요하다. 한계: 서버는 호출자를 구분하지 못하므로 사용자별 권한과 audit 주체 기록이 없다. 재검토 조건: 한 tunnel을 여러 사용자가 공유하면서 사용자별 권한이나 audit 주체가 필요해질 때, 또는 HTTP transport나 tunnel 밖 endpoint를 도입할 때. 그 전까지는 read-only 기본값, 좁은 `WORKSPACE_ROOT`, 권한이 다른 용도의 tunnel 분리로 대응한다.
+
+> **Amendment (2026-12-16):** `ADR-009`에 따라 `--http` 모드에서는 외부 IdP 기반 OAuth 2.0/2.1 Resource Server 인증(RFC 9728 Protected Resource Metadata + JWKS JWT 검증 + `MCP_OAUTH_ALLOWED_SUBJECTS` allowlist)을 필수로 강제하고, 모든 HTTP tool 호출 audit에 `subject`와 `client_id`를 기록한다. 기존 `stdio` 경로(OpenAI Secure MCP Tunnel 및 로컬 stdio client)의 무인증 전제는 그대로 유지한다.
 
 ---
 
@@ -587,6 +593,8 @@ TypeScript 공식 SDK가 안정적으로 제공되고 구현 규모도 작으므
 
 > **Amendment (2026-10-05):** "OpenAI 외 MCP client에는 별도 transport가 필요할 수 있다"는 stdio server를 child로 띄우는 client(Claude Code, Claude Desktop 등)에는 해당하지 않는다. 그 client는 `tunnel-client`와 같은 entry를 직접 실행하고, 8절·11절·14절·17절의 보안 모델은 그대로다. 원격 workspace는 SSH 뒤의 stdio로 연결하며, 16절의 "public endpoint 없음"과 17절 Amendment의 "MCP 계층 인증 없음"은 유지한다. HTTP transport가 필요한 client는 19절 "HTTP transport between tunnel-client and MCP"대로 계속 보류한다. 세부는 implementation notes M83.
 
+> **Amendment (2026-12-16):** `ADR-009`를 채택해 원격 HTTPS MCP client(Gemini 웹 Custom Connector 등)용 `--http` Streamable HTTP + OAuth Resource Server 경로를 추가한다. 세부는 implementation notes M85~M88.
+
 ---
 
 # 21. Deferred Decisions
@@ -610,6 +618,8 @@ TypeScript 공식 SDK가 안정적으로 제공되고 구현 규모도 작으므
 > **Amendment (2026-09-24):** ADR-004는 read-only Git tool 범위로 `docs/adr/004-git.md`에 Proposed로 초안을 둔다. write 계열은 그 ADR의 Deferred에 남는다.
 
 > **Amendment (2026-09-24, 2):** ADR-004는 `docs/adr/004-git.md`로 Accepted. 범위는 read-only Git tool이고, write 계열은 계속 그 ADR의 Deferred에 남는다.
+
+> **Amendment (2026-12-16):** ADR-009는 `docs/adr/009-http-transport.md`로 Accepted. `--http` Streamable HTTP transport와 외부 IdP 기반 OAuth 2.0/2.1 Resource Server 인증을 도입한다.
 
 ---
 

@@ -1,6 +1,6 @@
 import type { CallToolResult } from '@modelcontextprotocol/server';
 
-import type { AuditRecord, AuditSink } from '../audit/audit-log.js';
+import type { AuditRecord } from '../audit/audit-log.js';
 import type { Config, WorkspaceMode } from '../config/config.js';
 import { WorkspaceError } from '../errors/errors.js';
 import type { PathGuard } from '../filesystem/path-guard.js';
@@ -17,7 +17,7 @@ export interface RunToolOptions {
   dryRun?: boolean;
   requestId: string | number;
   timeoutMs: number;
-  audit: AuditSink;
+  audit: (record: AuditRecord) => void;
 }
 
 export interface ToolOutcome<T> {
@@ -111,7 +111,7 @@ export interface ToolDeps {
   config: Config;
   /** One entry per configured workspace, keyed by name. */
   workspaces: ReadonlyMap<string, SelectedWorkspace>;
-  audit: AuditSink;
+  audit: (record: AuditRecord) => void;
 }
 
 /** The workspace for the `workspace` argument in multi mode, or the only workspace otherwise. */

@@ -14,6 +14,8 @@ flowchart LR
 - [3. tunnel profile 만들기](#3-tunnel-profile-만들기)
 - [4. daemon 실행](#4-daemon-실행)
 - [5. ChatGPT connector 연결](#5-chatgpt-connector-연결)
+- [Gemini 웹 Custom Connector 연결 (Streamable HTTP)](#gemini-웹-custom-connector-연결-streamable-http)
+- [다른 MCP client에서 쓰기](#다른-mcp-client에서-쓰기)
 - [업그레이드와 rollback](#업그레이드와-rollback)
 - [여러 repo와 여러 머신](#여러-repo와-여러-머신)
 - [container로 격리하기](#container로-격리하기)
@@ -193,6 +195,74 @@ write tool 호출 확인은 끄지 않는다. 다만 ChatGPT는 확인 없이 �
 
 Responses API에서는 `tools: [{"type": "mcp", "server_label": "private_workspace", "tunnel_id": "tunnel_..."}]`로 같은 tunnel을 쓸 수 있다(`server_url`은 쓰지 않음).
 
+## Gemini 웹 Custom Connector 연결 (Streamable HTTP)
+
+Gemini 웹(`gemini.google.com/customize/connectors`) 같은 원격 HTTPS MCP client에는 `--http` 모드로 연결한다(ADR-009). 서버는 OAuth 2.0/2.1 Resource Server 역할만 맡고, 로그인·토큰 발급은 외부 IdP(예: Auth0), HTTPS 노출은 Cloudflare Tunnel(`cloudflared`)에 맡긴다.
+
+### 1. 외부 IdP 준비 (Auth0 무료 플랜 예시)
+
+1. Auth0 Dashboard에서 **Applications > APIs > Create API**로 새 API를 만든다.
+   - **Identifier**: 외부에서 접속할 MCP URL과 정확히 같게 둔다(예: `https://mcp.example.com/mcp`).
+   - access token TTL은 짧게(예: 300~900초) 두고 refresh token을 사용한다.
+2. **Settings > Advanced**에서 다음 두 옵션을 켠다.
+   - **OIDC Dynamic Application Registration** (Gemini 웹의 DCR 지원)
+   - **Resource Parameter Compatibility Profile** (RFC 8707 `resource` 파라미터를 `aud`로 매핑)
+3. Auth0에서 본인 계정으로 로그인해 JWT `sub` 값(예: `auth0|...` 또는 `google-oauth2|...`)을 확인한다. 이 값을 `MCP_OAUTH_ALLOWED_SUBJECTS`에 넣어 같은 tenant의 다른 계정이 접근하지 못하게 막는다.
+   - *(참고)* 외부 IdP에서 DCR 대신 고정 client를 쓰는 경우, Gemini 등록 화면의 **Additional settings**에 IdP의 `Client ID`와 `Client secret`을 입력하고 IdP에 Google의 redirect URI를 등록한다.
+
+### 2. 설정 검증 (`--http --check`)
+
+```sh
+env \
+  WORKSPACE_ROOT=<project> \
+  WORKSPACE_AUDIT_LOG=<audit-dir>/audit.jsonl \
+  MCP_HTTP_PUBLIC_URL=https://mcp.example.com/mcp \
+  MCP_OAUTH_ISSUER=https://<your-tenant>.us.auth0.com/ \
+  MCP_OAUTH_ALLOWED_SUBJECTS='<your-sub>' \
+  $(mise which node) <entry> --http --check
+```
+
+- `--http --check`는 IdP로 네트워크 호출을 하지 않고 URL 문법·필수 설정·audit 쓰기 권한을 오프라인으로 검증한다.
+- `MCP_OAUTH_ISSUER`의 trailing slash 유무는 IdP가 발급하는 JWT `iss`와 정확히 일치해야 한다(Auth0는 끝에 `/`가 붙는다).
+- 기본 mode는 `read-only`다. 확인 없는 쓰기를 허용할 수 있는 workspace만 `WORKSPACE_MODE=read-write`를 켠다([`security.md`](security.md#prompt-injection과-client-승인)).
+
+### 3. 로컬 HTTP 서버와 Cloudflare Tunnel 실행
+
+서버는 기본 `127.0.0.1:3000` loopback에 바인딩한다.
+
+```sh
+env \
+  WORKSPACE_ROOT=<project> \
+  WORKSPACE_AUDIT_LOG=<audit-dir>/audit.jsonl \
+  MCP_HTTP_PUBLIC_URL=https://mcp.example.com/mcp \
+  MCP_OAUTH_ISSUER=https://<your-tenant>.us.auth0.com/ \
+  MCP_OAUTH_ALLOWED_SUBJECTS='<your-sub>' \
+  $(mise which node) <entry> --http
+```
+
+다른 터미널(또는 systemd/launchd 서비스)에서 `cloudflared`로 `https://mcp.example.com`을 `http://127.0.0.1:3000`으로 연결한다.
+
+```sh
+cloudflared tunnel run <tunnel-name>
+```
+
+연결 뒤 외부에서 discovery와 health를 확인한다:
+
+```sh
+curl -fsS https://mcp.example.com/healthz
+curl -fsS https://mcp.example.com/.well-known/oauth-protected-resource/mcp
+```
+
+### 4. Gemini 웹에 Custom Connector 등록
+
+1. https://gemini.google.com/customize/connectors 로 이동한다.
+2. **+ Custom**을 선택하고 MCP Server URL에 `https://mcp.example.com/mcp`를 입력한다.
+3. **Next**를 눌러 Auth0 로그인 화면에서 본인 계정으로 로그인한다(고정 client를 쓰는 IdP라면 **Additional settings**에 `Client ID`·`Client secret` 입력).
+4. 노출된 Actions(tool 목록)를 확인하고 **Connect**를 선택한다.
+5. 채팅에서 "workspace 정보를 보여줘"로 `get_workspace_info`가 동작하는지 확인하고, `<audit-dir>/audit.jsonl`에 본인 `subject`와 `client_id`가 기록되는지 확인한다.
+
+- 로컬 브라우저의 MCP Inspector로 HTTP 엔드포인트를 테스트하려면 `MCP_HTTP_ALLOWED_ORIGINS=localhost,127.0.0.1`을 추가한다.
+
 ## 다른 MCP client에서 쓰기
 
 이 서버는 stdio MCP 서버라서, stdio server를 child process로 띄우는 client(Claude Code, Claude Desktop 등)에서는 tunnel 없이 1~2절의 entry를 그대로 쓴다. 서버 코드와 보안 모델은 ChatGPT 경로와 같다(implementation notes M83). client 설정에는 command, 인자, 환경 변수를 넣는다. 형식은 client 문서를 따르고, 많은 client가 아래 모양을 쓴다.
@@ -216,7 +286,7 @@ Responses API에서는 `tools: [{"type": "mcp", "server_label": "private_workspa
 - **기본은 read-only다.** `WORKSPACE_MODE=read-write`는 그 client가 `write_file`·`edit_file`·`multi_edit_file` 호출 전에 사용자 확인을 받는 것을 확인한 뒤에만 켠다. 서버는 tool annotations(`destructiveHint`)로만 알리고 client마다 처리가 다르다. 확인 없이 tool을 자동 실행하는 설정이나 client에서는 read-only로 둔다([`security.md`](security.md#prompt-injection과-client-승인)).
 - `WORKSPACE_AUDIT_LOG`를 workspace 밖 파일로 지정한다. 지정하지 않으면 audit이 서버 stderr로 가는데, client가 stderr를 어디에 남기는지는 client마다 다르다.
 - client마다 서버 process를 따로 띄우므로 protocol era가 섞이지 않는다. 서버는 2025-era와 `2026-07-28` 양쪽을 받는다(implementation notes M82). 같은 workspace를 여러 client가 쓰면 process 사이에는 revision 검사만 동작하고 lock은 process 안에서만 동작한다.
-- **원격 머신의 workspace**: command를 `ssh <host> env WORKSPACE_ROOT=<project> <node> <entry>`처럼 두면 서버는 원격에서 stdio로 돌고 listener가 없다. 인증은 SSH가 맡고, Tailscale 같은 private network 안에서도 같은 방식이다. 원격 shell의 startup 파일(`.zshenv`, `BASH_ENV`)이 stdout에 무엇이든 쓰면 MCP stream이 깨지므로, 먼저 `ssh <host> true | wc -c`가 `0`인지 확인한다. 서버를 TCP나 HTTP로 여는 것은 지원하지 않는다. MCP 계층에 인증이 없어서 listener를 열면 URL에 닿는 누구나 workspace를 읽을 수 있다(ADR-001 §16·§17).
+- **원격 머신의 workspace**: stdio client라면 command를 `ssh <host> env WORKSPACE_ROOT=<project> <node> <entry>`처럼 두면 서버는 원격에서 stdio로 돌고 listener가 없다. 원격 shell의 startup 파일(`.zshenv`, `BASH_ENV`)이 stdout에 무엇이든 쓰면 MCP stream이 깨지므로, 먼저 `ssh <host> true | wc -c`가 `0`인지 확인한다. HTTPS 기반 원격 MCP client(Gemini 웹 등)가 필요하면 위 [Gemini 웹 Custom Connector 연결](#gemini-웹-custom-connector-연결-streamable-http)의 `--http` 모드(외부 IdP OAuth Resource Server 필수, ADR-009)를 사용한다.
 
 ## 업그레이드와 rollback
 
