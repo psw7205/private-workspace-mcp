@@ -1,9 +1,9 @@
 # Private Workspace MCP
 
-[![CI](https://github.com/psw7205/private-workspace-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/psw7205/private-workspace-mcp/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/psw7205/private-workspace-mcp)](https://github.com/psw7205/private-workspace-mcp/releases)
+[![CI](https://github.com/sangwoo-kr/private-workspace-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/sangwoo-kr/private-workspace-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sangwoo-kr/private-workspace-mcp)](https://github.com/sangwoo-kr/private-workspace-mcp/releases)
 ![Node](https://img.shields.io/badge/node-%3E%3D26-339933)
-[![License](https://img.shields.io/github/license/psw7205/private-workspace-mcp)](LICENSE)
+[![License](https://img.shields.io/github/license/sangwoo-kr/private-workspace-mcp)](LICENSE)
 
 **내 머신의 project directory를 ChatGPT·Gemini 웹·로컬 MCP client에 안전하게 연결하는 MCP 서버.**
 
